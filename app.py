@@ -3,7 +3,7 @@ from pickle import GET
 from flask import Flask, request, jsonify #importação do Flask e outras funcionalidades
 from flask_sqlalchemy import SQLAlchemy #importação para lidar com banco de dados
 from flask_cors import CORS #importação para lidar com CORS
-from flask_login import UserMixin, login_user, LoginManager, login_required, logout_user #importação para lidar com autenticação de usuários
+from flask_login import UserMixin, login_user, LoginManager, login_required, logout_user, current_user #importação para lidar com autenticação de usuários
 
 # criação da aplicação
 app = Flask(__name__)
@@ -40,6 +40,7 @@ class User(db.Model, UserMixin):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(100), unique=True, nullable=False)
     password = db.Column(db.String(80), nullable=False)
+    cart = db.relationship('CartItem', backref='user', lazy=True) #Relacionamento com itens do carrinho
 
 
 #Produto (id, name, price, description)
@@ -48,6 +49,15 @@ class Product(db.Model):
     name = db.Column(db.String(120), nullable=False)
     price = db.Column(db.Float, nullable=False)
     description = db.Column(db.Text, nullable=True)
+
+#Item do carrinho (id, user_id, product_id)
+class CartItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey('product.id'), nullable=False)
+
+
 
 #Função para carregar o usuário
 @login_manager.user_loader
@@ -142,6 +152,67 @@ def get_products():
     return jsonify(product_list)
 
 
+#Definir uma rota para adicionar produtos ao carrinho via API
+@app.route('/api/cart/add/<int:product_id>', methods=['POST'])
+@login_required
+def add_to_cart(product_id):
+    user = User.query.get(int(current_user.id))#Pega o usuário logado
+    product = Product.query.get(product_id)#Pega o produto com o id fornecido
+    if user and product:
+        cart_item = CartItem(user_id=user.id, product_id=product.id) #Criar um novo item do carrinho
+        db.session.add(cart_item)
+        db.session.commit()
+        return jsonify({'message': "Produto adicionado ao carrinho com sucesso!"})
+    return jsonify({'message': "Usuário ou produto não encontrado!"}), 400
+
+
+
+#Definir uma rota para remover produtos do carrinho via API
+@app.route('/api/cart/remove/<int:product_id>', methods=['DELETE'])
+@login_required
+def remove_fron_cart(product_id):
+    cart_item = CartItem.query.filter_by(user_id=current_user.id, product_id=product_id).first()
+    if cart_item:
+        db.session.delete(cart_item)
+        db.session.commit()
+        return jsonify({'mesage': "Produto removido do carrinho com sucesso!"})
+    return jsonify({'message': "Produto não encontrado no carrinho!"}), 400
+
+
+#Definir uma rota para visualizar os itens do carrinho via API
+@app.route('/api/cart/', methods=['GET'])
+@login_required
+def view_cart():
+    user = User.query.get(int(current_user.id)) #Pega o usuário logado
+    cart_items = user.cart #Pega os itens do carrinho do usuário
+    cart_content = []
+    for cart_item in cart_items:
+        product = Product.query.get(cart_item.product_id) #Pega o produto com o id do item do carrinho
+        cart_content.append({            
+                                "id": cart_item.id,
+                                "product_id": cart_item.product_id,
+                                "user_id": cart_item.user_id,
+                                "Product Name": product.name,
+                                "Product price": product.price
+                            })
+    return jsonify(cart_content)
+
+
+
+
+#Definir uma rota para finalizar a compra via API
+
+@app.route('/api/cart/checkout', methods=['POST'])
+@login_required
+def checkout():
+    user = User.query.get(int(current_user.id)) #Pega o usuário logado
+    cart_itens = user.cart #Pega os itens do carrinho do usuário
+    for cart_item in cart_itens:
+        db.session.delete(cart_item) #Deleta cada item do carrinho
+        db.session.commit()
+    return jsonify({'message': "Checkout realizado com suacesso!"})
+
+
 
 
 #Definir uma rota raiz (página inicial) a função que será executada ao requisitar essa rota!
@@ -150,5 +221,7 @@ def hello_world():
     return 'Hello World!!'
 
 
+#Executar a aplicação
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=True) #Executa a aplicação em modo de depuração
+
